@@ -12,7 +12,7 @@ import com.qualcomm.robotcore.hardware.Servo;
 public class BiobuzzMotorControl extends OpMode {
     private RedGoalDistance goalDistance;
     private ServoTurret servoTurret;
-    // goBILDA bare 6000 RPM motors: 7 encoder cycles = 28 quadrature ticks per revolution.
+    // goBILDA bare 6000 RPM motor: 7 encoder cycles = 28 quadrature ticks per revolution.
     private static final double SHOOTER_TICKS_PER_REV = 28.0;
     private static final int MAX_SHOOTER_RPM = 6000;
     private static final double TRIGGER_DEADZONE = 0.05;
@@ -32,7 +32,6 @@ public class BiobuzzMotorControl extends OpMode {
     private DcMotor intakeMotor;
     private DcMotor transferMotor;
     private DcMotorEx shooterMotor;
-    private DcMotorEx shooterMotor2;
     private Servo blockServo;
     private Servo rotateServo2;
     private Servo aimServo;
@@ -59,7 +58,6 @@ public class BiobuzzMotorControl extends OpMode {
         intakeMotor = hardwareMap.get(DcMotor.class, "intakeMotor");
         transferMotor = hardwareMap.get(DcMotor.class, "transferMotor");
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooterMotor");
-        shooterMotor2 = hardwareMap.get(DcMotorEx.class, "shooterMotor2");
         blockServo = hardwareMap.get(Servo.class, "blockServo");
         rotateServo2 = hardwareMap.get(Servo.class, "rotateServo2");
         aimServo = hardwareMap.get(Servo.class, "aimServo");
@@ -75,20 +73,15 @@ public class BiobuzzMotorControl extends OpMode {
         }
         aimPosition = Math.max(0.0, Math.min(1.0, aimPosition));
 
-        // Preserve this OpMode's opposing motor directions; both get the same RPM target.
+        // Single shooter motor; right trigger (positive RPM) spins it the shooting way.
         shooterMotor.setDirection(DcMotorSimple.Direction.FORWARD);
-        shooterMotor2.setDirection(DcMotorSimple.Direction.REVERSE);
 
         intakeMotor.setPower(0.0);
         transferMotor.setPower(0.0);
         shooterMotor.setPower(0.0);
-        shooterMotor2.setPower(0.0);
         shooterMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        shooterMotor2.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         shooterMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        shooterMotor2.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         shooterMotor.setVelocity(0.0);
-        shooterMotor2.setVelocity(0.0);
         blockServo.setPosition(blockerPosition);
         setRotateServo2Degrees(0.0);
 
@@ -154,13 +147,12 @@ public class BiobuzzMotorControl extends OpMode {
         // Releasing both triggers, or pressing both, stops the shooter.
         double targetRpm = forward == reverse ? 0.0 : (forward ? shooterRpm : -shooterRpm);
         long nowNs = System.nanoTime();
-        double rpm1 = shooterMotor.getVelocity() * 60.0 / SHOOTER_TICKS_PER_REV;
-        double rpm2 = shooterMotor2.getVelocity() * 60.0 / SHOOTER_TICKS_PER_REV;
+        double rpm = shooterMotor.getVelocity() * 60.0 / SHOOTER_TICKS_PER_REV;
         // A disconnected encoder must not leave the hub demanding full power indefinitely.
         if (!forward && !reverse) {
             encoderFault = false;
             noEncoderSinceNs = 0;
-        } else if (Math.abs(targetRpm) >= 300 && (Math.abs(rpm1) < 10 || Math.abs(rpm2) < 10)) {
+        } else if (Math.abs(targetRpm) >= 300 && Math.abs(rpm) < 10) {
             if (noEncoderSinceNs == 0) noEncoderSinceNs = nowNs;
             if (nowNs - noEncoderSinceNs >= ENCODER_TIMEOUT_NS) encoderFault = true;
         } else {
@@ -170,10 +162,8 @@ public class BiobuzzMotorControl extends OpMode {
         // Raw ticks/s avoids incorrect RPM scaling from a mismatched configured motor type.
         double targetTicksPerSecond = targetRpm * SHOOTER_TICKS_PER_REV / 60.0;
         shooterMotor.setVelocity(targetTicksPerSecond);
-        shooterMotor2.setVelocity(targetTicksPerSecond);
         if (targetRpm == 0.0) {
             shooterMotor.setPower(0.0);
-            shooterMotor2.setPower(0.0);
         }
 
         double rightStickY = gamepad1.right_stick_y;
@@ -220,10 +210,9 @@ public class BiobuzzMotorControl extends OpMode {
         telemetry.addData("Intake + transfer power", "%.1f", feedPower);
         telemetry.addData("Shooter selected RPM", shooterRpm);
         telemetry.addData("Shooter target RPM", "%.0f", targetRpm);
-        telemetry.addData("Shooter 1 / 2 measured RPM", "%.0f / %.0f", rpm1, rpm2);
-        telemetry.addData("Shooter speed difference RPM", "%.0f", Math.abs(rpm1) - Math.abs(rpm2));
+        telemetry.addData("Shooter measured RPM", "%.0f", rpm);
         telemetry.addData("Encoder status", encoderFault
-                ? "STOPPED: check both encoders; release triggers to reset" : "Monitoring");
+                ? "STOPPED: check the shooter encoder; release triggers to reset" : "Monitoring");
         telemetry.addData("Aim servo position (0 to 1)", "%.2f", aimPosition);
         telemetry.addData("Dropdown servo command (0 to 1)", "%.2f", dropdownPosition);
         telemetry.addLine("RPM: D-pad up/down 100, right/left 10, stick clicks right/left 1");
@@ -241,9 +230,7 @@ public class BiobuzzMotorControl extends OpMode {
         intakeMotor.setPower(0.0);
         transferMotor.setPower(0.0);
         shooterMotor.setVelocity(0.0);
-        shooterMotor2.setVelocity(0.0);
         shooterMotor.setPower(0.0);
-        shooterMotor2.setPower(0.0);
     }
 
     /** Moves the Axon servo to an angle, clamped so it never goes past AXON_MAX_DEGREES. */

@@ -19,7 +19,7 @@ public class TeleOpScrimage extends OpMode {
     private static final double TRANSFER_INTAKE_POWER = 0;
     private static final double TRIGGER_THRESHOLD = 0.5;
     private static final double SHOOTER_TRIM_STEP_RPM = 60.0;
-    // Both motors are 6000 RPM with matching external pulley ratios.
+    // One 6000 RPM shooter motor.
     private static final double SHOOTER_MAX_RPM = 6000.0;
     private static final double SHOOTER_MAX_POWER = 1.0;
     // goBILDA 5000 bare motor: 7 encoder cycles = 28 quadrature counts/rev.
@@ -27,7 +27,6 @@ public class TeleOpScrimage extends OpMode {
     private static final double SHOOTER_TICKS_PER_REV = 28.0;
     // Starting tolerances: tune with measured loaded recovery on this robot.
     private static final double SHOOTER_RPM_TOLERANCE = 100.0;
-    private static final double SHOOTER_MATCH_TOLERANCE = 100.0;
     private static final long SHOOTER_SETTLE_NS = 150_000_000L;
     private static final long SHOOTER_NO_FEEDBACK_NS = 800_000_000L;
     // Dropdown (Axon): LB -> 0.0, RB -> 0.83. Motor Control reaches both in small steps, but an
@@ -44,7 +43,6 @@ public class TeleOpScrimage extends OpMode {
     private DcMotor intakeMotor;
     private DcMotor transferMotor;
     private DcMotorEx shooterMotor;
-    private DcMotorEx shooterMotor2;
     private Servo aimServo;
     private Servo dropdownServo;
     private double dropdownTarget = Double.NaN;
@@ -56,18 +54,14 @@ public class TeleOpScrimage extends OpMode {
     private boolean intakeRunning = false;
     private boolean shooterRunning = false;
     private double shooterTargetRpm = 0.0;
-    private double shooterTicksPerSecond1 = 0.0;
-    private double shooterTicksPerSecond2 = 0.0;
-    private double shooterRpm1 = 0.0;
-    private double shooterRpm2 = 0.0;
+    private double shooterTicksPerSecond = 0.0;
+    private double shooterRpm = 0.0;
     private long shooterReadySinceNs = 0;
     private long shooterNoFeedbackSinceNs = 0;
     private boolean shooterReady = false;
     private String shooterFault = null;
-    private final ShooterHybridController shooterController1 = new ShooterHybridController();
-    private final ShooterHybridController shooterController2 = new ShooterHybridController();
-    private double shooterPower1 = 0.0;
-    private double shooterPower2 = 0.0;
+    private final ShooterHybridController shooterController = new ShooterHybridController();
+    private double shooterPower = 0.0;
     private double shooterBatteryVolts = 12.0;
     private boolean shooterVoltageValid = false;
     private long shooterVoltageReadNs = 0;
@@ -81,7 +75,6 @@ public class TeleOpScrimage extends OpMode {
         intakeMotor = hardwareMap.get(DcMotor.class, "intakeMotor");
         transferMotor = hardwareMap.get(DcMotor.class, "transferMotor");
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooterMotor");
-        shooterMotor2 = hardwareMap.get(DcMotorEx.class, "shooterMotor2");
         aimServo = hardwareMap.get(Servo.class, "aimServo");
         dropdownServo = hardwareMap.get(Servo.class, "dropdownServo");
 
@@ -90,19 +83,14 @@ public class TeleOpScrimage extends OpMode {
         frontRightMotor.setDirection(DcMotorSimple.Direction.REVERSE);
         backLeftMotor.setDirection(DcMotorSimple.Direction.FORWARD);
         backRightMotor.setDirection(DcMotorSimple.Direction.REVERSE);
-        // Preserve the current physical directions: previously -(-0.6) = +0.6.
-        // The SDK applies Direction to BOTH velocity commands and encoder readings.
-        // Use positive velocity for both; do not negate motor 2 a second time.
+        // The SDK applies Direction to both power commands and encoder readings,
+        // so positive power spins the wheel to shoot and reads as positive RPM.
         shooterMotor.setDirection(DcMotorSimple.Direction.FORWARD);
-        shooterMotor2.setDirection(DcMotorSimple.Direction.REVERSE);
         shooterMotor.setPower(0.0);
-        shooterMotor2.setPower(0.0);
         shooterMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        shooterMotor2.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        // Encoders remain readable in this mode. Our controllers own motor power;
+        // The encoder remains readable in this mode. Our controller owns motor power;
         // do not run the Hub velocity PID on top of feedforward + bang-bang.
         shooterMotor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        shooterMotor2.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
 
         stopMotors();
         aimServo.setPosition(shotSettings.aimPosition());
@@ -173,18 +161,15 @@ public class TeleOpScrimage extends OpMode {
         telemetry.addData("Shooter controller build", SHOOTER_CONTROL_BUILD);
         addShotTelemetry();
         telemetry.addData("Shooter active target RPM", "%.0f", shooterTargetRpm);
-        telemetry.addData("Shooter RPM motor 1 / 2", "%.0f / %.0f", shooterRpm1, shooterRpm2);
-        telemetry.addData("Shooter encoder ticks/s 1 / 2", "%.0f / %.0f",
-                shooterTicksPerSecond1, shooterTicksPerSecond2);
+        telemetry.addData("Shooter RPM", "%.0f", shooterRpm);
+        telemetry.addData("Shooter encoder ticks/s", "%.0f", shooterTicksPerSecond);
         telemetry.addData("Shooter recovery power limit", "%.0f%%", SHOOTER_MAX_POWER * 100.0);
-        telemetry.addData("Shooter RPM difference", "%.0f", Math.abs(shooterRpm1 - shooterRpm2));
-        telemetry.addData("Shooter power motor 1 / 2", "%.2f / %.2f", shooterPower1, shooterPower2);
-        telemetry.addData("Shooter recovery boost 1 / 2", "%b / %b",
-                shooterController1.boosting, shooterController2.boosting);
+        telemetry.addData("Shooter power", "%.2f", shooterPower);
+        telemetry.addData("Shooter recovery boost", "%b", shooterController.boosting);
         telemetry.addData("Shooter battery", "%.2f V%s", shooterBatteryVolts,
                 shooterVoltageValid ? "" : " (12 V estimate; voltage sensor unavailable)");
         telemetry.addData("Shooter readiness (informational)", shooterReady ? "READY" : "WAIT / RECOVERING");
-        telemetry.addData("Shooter encoder directions", "Both readings should be positive while running");
+        telemetry.addData("Shooter encoder direction", "RPM should be positive while running");
         if (shooterFault != null) telemetry.addData("Shooter FAULT", shooterFault);
         goalDistance.addTelemetry(telemetry);
         servoTurret.addTelemetry(telemetry);
@@ -210,25 +195,22 @@ public class TeleOpScrimage extends OpMode {
         // Small distance changes must not continually reset the settling timer or boost state.
         if (newTarget == 0.0 || Math.abs(newTarget - shooterTargetRpm) > SHOOTER_RPM_TOLERANCE) {
             shooterReadySinceNs = 0;
-            shooterController1.reset();
-            shooterController2.reset();
+            shooterController.reset();
         }
         shooterTargetRpm = newTarget;
         // The no-argument overload returns signed encoder ticks/s, not degrees/s.
-        // 1680 ticks/s * 60 / 28 = 3600 motor-shaft RPM on these bare motors.
-        shooterTicksPerSecond1 = shooterMotor.getVelocity();
-        shooterTicksPerSecond2 = shooterMotor2.getVelocity();
-        shooterRpm1 = shooterTicksToRpm(shooterTicksPerSecond1);
-        shooterRpm2 = shooterTicksToRpm(shooterTicksPerSecond2);
+        // 1680 ticks/s * 60 / 28 = 3600 motor-shaft RPM on this bare motor.
+        shooterTicksPerSecond = shooterMotor.getVelocity();
+        shooterRpm = shooterTicksToRpm(shooterTicksPerSecond);
         if (shooterTargetRpm > 0.0) {
-            if (!Double.isFinite(shooterRpm1) || !Double.isFinite(shooterRpm2)) {
-                shooterFault = "Invalid encoder reading; check both encoders, then press Y to retry";
-            } else if (shooterRpm1 < -100.0 || shooterRpm2 < -100.0) {
-                shooterFault = "Encoder direction mismatch; check wiring/directions before retrying";
-            } else if (shooterTargetRpm >= 100.0 && (shooterRpm1 < 20.0 || shooterRpm2 < 20.0)) {
+            if (!Double.isFinite(shooterRpm)) {
+                shooterFault = "Invalid encoder reading; check the encoder, then press Y to retry";
+            } else if (shooterRpm < -100.0) {
+                shooterFault = "Encoder direction mismatch; check wiring/direction before retrying";
+            } else if (shooterTargetRpm >= 100.0 && shooterRpm < 20.0) {
                 if (shooterNoFeedbackSinceNs == 0) shooterNoFeedbackSinceNs = now;
                 if (now - shooterNoFeedbackSinceNs >= SHOOTER_NO_FEEDBACK_NS) {
-                    shooterFault = "Missing encoder feedback or stalled motor; check BOTH motors";
+                    shooterFault = "Missing encoder feedback or stalled motor; check the shooter motor";
                 }
             } else {
                 shooterNoFeedbackSinceNs = 0;
@@ -241,16 +223,10 @@ public class TeleOpScrimage extends OpMode {
             shooterTargetRpm = 0.0;
         }
         readShooterVoltage(now);
-        // Each motor corrects its OWN encoder error against the shared RPM target.
-        shooterPower1 = shooterController1.calculate(shooterTargetRpm, shooterRpm1, shooterBatteryVolts);
-        shooterPower2 = shooterController2.calculate(shooterTargetRpm, shooterRpm2, shooterBatteryVolts);
-        shooterMotor.setPower(shooterPower1);
-        shooterMotor2.setPower(shooterPower2);
-        boolean atSpeed = shooterTargetRpm > 0.0 && shooterFault == null
-                && shooterRpm1 > 0.0 && shooterRpm2 > 0.0
-                && Math.abs(shooterRpm1 - shooterTargetRpm) <= SHOOTER_RPM_TOLERANCE
-                && Math.abs(shooterRpm2 - shooterTargetRpm) <= SHOOTER_RPM_TOLERANCE
-                && Math.abs(shooterRpm1 - shooterRpm2) <= SHOOTER_MATCH_TOLERANCE;
+        shooterPower = shooterController.calculate(shooterTargetRpm, shooterRpm, shooterBatteryVolts);
+        shooterMotor.setPower(shooterPower);
+        boolean atSpeed = shooterTargetRpm > 0.0 && shooterFault == null && shooterRpm > 0.0
+                && Math.abs(shooterRpm - shooterTargetRpm) <= SHOOTER_RPM_TOLERANCE;
         if (!atSpeed) shooterReadySinceNs = 0;
         else if (shooterReadySinceNs == 0) shooterReadySinceNs = now;
         shooterReady = atSpeed && now - shooterReadySinceNs >= SHOOTER_SETTLE_NS;
@@ -354,10 +330,8 @@ public class TeleOpScrimage extends OpMode {
         shooterTargetRpm = 0.0;
         shooterReadySinceNs = 0;
         shooterNoFeedbackSinceNs = 0;
-        shooterController1.reset();
-        shooterController2.reset();
-        shooterPower1 = 0.0;
-        shooterPower2 = 0.0;
+        shooterController.reset();
+        shooterPower = 0.0;
         shooterRunning = false;
         frontLeftMotor.setPower(0.0);
         frontRightMotor.setPower(0.0);
@@ -366,7 +340,6 @@ public class TeleOpScrimage extends OpMode {
         intakeMotor.setPower(0.0);
         transferMotor.setPower(0.0);
         shooterMotor.setPower(0.0);
-        shooterMotor2.setPower(0.0);
     }
 
     /** Sweep the dropdown command toward its target: full 0 <-> 0.83 in DROPDOWN_TRAVEL_SECONDS. */

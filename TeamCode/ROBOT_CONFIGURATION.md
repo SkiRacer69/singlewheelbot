@@ -40,8 +40,7 @@ Configure these names in the Robot Controller configuration:
 | `backLeftMotor` | DC motor | TeleOp drive |
 | `backRightMotor` | DC motor | TeleOp drive |
 | `intakeMotor` | DC motor | Intake / claw subsystem |
-| `shooterMotor` | DC motor with encoder capability (`DcMotorEx`) | Shooter output and RPM feedback |
-| `shooterMotor2` | DC motor with encoder capability (`DcMotorEx`) | Shooter output and RPM feedback |
+| `shooterMotor` | DC motor with encoder capability (`DcMotorEx`) | Shooter output and RPM feedback (the only shooter motor; direction FORWARD) |
 | `turretMotor` | DC motor with encoder capability (`DcMotorEx`) | Turret rotation |
 | `turretEncoder` | Analog input | Turret absolute angle feedback |
 | `turretServo` | Axon MK2 positional servo | Clockwise-increasing turret actuator in Motor Control / Scrimage |
@@ -97,17 +96,16 @@ The heading snaps to the nearest 90 degrees and the robot center is placed 7 / 7
 - `RPM = 3090 + (distanceIn - 35) * 70 / 13 + RPM_INTERCEPT_OFFSET`. The current source setting for `RPM_INTERCEPT_OFFSET` is **0 RPM**; selected speeds are **3090 RPM at 35 inches** and **3160 RPM at 48 inches**, before driver trim. Original measurements and slope are retained.
 - `aimServo = 0.07 + (distanceIn - 35) * 0.09 / 13`.
 - Distance is horizontal turret-pivot-to-nearest-red-cell range, shared with turret aiming. The line extrapolates outside 35–48 inches; telemetry labels these estimates. Outputs are bounded to 0–6000 RPM and servo positions 0–1.
-- Both shooter motors share the fitted RPM, corrected independently by their existing encoder-feedback controllers. Y still toggles the shooter, and A still feeds immediately. D-pad right/left adds/subtracts 60 RPM of trim on top of the fit.
-- Shooter recovery power can reach **100%** when below target; it is no longer capped at target RPM / 6000. Each motor exits boost at target speed and coasts when more than 100 RPM above target. The calibrated RPM targets and encoder-fault shutdown remain in effect.
+- The single shooter motor follows the fitted RPM with its encoder-feedback controller. Y still toggles the shooter, and A still feeds immediately. D-pad right/left adds/subtracts 60 RPM of trim on top of the fit.
+- Shooter recovery power can reach **100%** when below target; it is no longer capped at target RPM / 6000. The motor exits boost at target speed and coasts when more than 100 RPM above target. The calibrated RPM targets and encoder-fault shutdown remain in effect.
 - INIT starts at the 48-inch wall preset until a valid Pinpoint distance arrives. On localization dropout, the last shot settings are held and labeled as held; the code does not present them as a live distance measurement.
 
 ## Legacy shooter notes (other OpModes)
 
-- Both shooter motors are still powered together.
+- The shooter has one motor, `shooterMotor`.
 - Distance-based shooter targets use the old regression: `RPM = distance * 0.010472 + 3561.36`.
-- Shooter RPM feedback averages `shooterMotor.getVelocity()` and `shooterMotor2.getVelocity()` when both encoders are usable.
-- If only one shooter encoder is usable, feedback falls back to that encoder. If both are present, Driver Station telemetry shows each motor's RPM separately.
-- If neither shooter encoder is live, shooter control uses direct motor power. The default no-encoder shooter power is `0.7`, and D-pad up/down in TeleOp adjusts it.
+- Shooter RPM feedback comes from `shooterMotor.getVelocity()`.
+- If the shooter encoder is not live, shooter control uses direct motor power. The default no-encoder shooter power is `0.7`, and D-pad up/down in TeleOp adjusts it.
 
 ## Far-Zone Ball Targeting
 

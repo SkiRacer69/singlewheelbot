@@ -39,8 +39,7 @@ public class Shooter {
     private static final double ENCODER_CHECK_POWER = 0.35;
     private static final long ENCODER_FAULT_NS = 600_000_000L;
 
-    private final DcMotorEx motor1;
-    private final DcMotorEx motor2;
+    private final DcMotorEx motor;
     private final Servo hoodServo;
     private final Battery battery;
     private final PIDFController pidf = new PIDFController(kP, kI, kD, 0.0, 0.0);
@@ -59,18 +58,15 @@ public class Shooter {
     private long lastNs = 0;
 
     public Shooter(HardwareMap hardwareMap, Battery battery) {
-        motor1 = hardwareMap.get(DcMotorEx.class, "shooterMotor");
-        motor2 = hardwareMap.get(DcMotorEx.class, "shooterMotor2");
+        motor = hardwareMap.get(DcMotorEx.class, "shooterMotor");
         hoodServo = hardwareMap.get(Servo.class, "aimServo");
         this.battery = battery;
 
-        motor1.setDirection(DcMotorSimple.Direction.REVERSE);
-        motor2.setDirection(DcMotorSimple.Direction.FORWARD);
-        motor1.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        motor2.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        // single shooter motor; REVERSE spun the wheel the wrong way
+        motor.setDirection(DcMotorSimple.Direction.FORWARD);
+        motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         // let the flywheel coast down instead of braking it
-        motor1.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        motor2.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         writePower(0.0);
     }
 
@@ -158,16 +154,8 @@ public class Shooter {
     }
 
     private void readVelocity() {
-        double velocity1 = Math.abs(motor1.getVelocity());
-        double velocity2 = Math.abs(motor2.getVelocity());
-        if (!finite(velocity1)) velocity1 = 0.0;
-        if (!finite(velocity2)) velocity2 = 0.0;
-        // an unplugged encoder reads 0, so average only when both are alive
-        if (velocity1 > MIN_ENCODER_TICKS_PER_SEC && velocity2 > MIN_ENCODER_TICKS_PER_SEC) {
-            ticksPerSecond = (velocity1 + velocity2) / 2.0;
-        } else {
-            ticksPerSecond = Math.max(velocity1, velocity2);
-        }
+        ticksPerSecond = Math.abs(motor.getVelocity());
+        if (!finite(ticksPerSecond)) ticksPerSecond = 0.0;
         double sample = ticksPerSecond / TICKS_PER_REV * 60.0;
         if (!finite(sample) || !finite(RPM_FILTER) || TICKS_PER_REV <= 0.0) {
             rpm = 0.0;
@@ -195,8 +183,7 @@ public class Shooter {
         value = finite(value) ? Math.max(0.0, Math.min(1.0, value)) : 0.0;
         if (Double.isNaN(lastPowerWritten) || Math.abs(value - lastPowerWritten) > 0.005
                 || (value == 0.0 && lastPowerWritten != 0.0)) {
-            motor1.setPower(value);
-            motor2.setPower(value);
+            motor.setPower(value);
             lastPowerWritten = value;
         }
     }

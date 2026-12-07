@@ -25,22 +25,19 @@ public final class ScrimageShooter {
     private static final double SHOOTER_MAX_POWER = 1.0;
     private static final double SHOOTER_TICKS_PER_REV = 28.0;
     private static final double SHOOTER_RPM_TOLERANCE = 100.0;
-    private static final double SHOOTER_MATCH_TOLERANCE = 100.0;
     private static final long SHOOTER_SETTLE_NS = 150_000_000L;
     private static final long SHOOTER_NO_FEEDBACK_NS = 800_000_000L;
 
     private final HardwareMap hardwareMap;
     private final DcMotorEx shooterMotor;
-    private final DcMotorEx shooterMotor2;
     private final Servo aimServo;
     private final TeleOpShotRegression shotSettings = new TeleOpShotRegression();
-    private final Controller controller1 = new Controller();
-    private final Controller controller2 = new Controller();
+    private final Controller controller = new Controller();
 
     private boolean enabled = false;
     private double targetRpm = 0.0;
-    private double rpm1 = 0.0, rpm2 = 0.0;
-    private double power1 = 0.0, power2 = 0.0;
+    private double rpm = 0.0;
+    private double power = 0.0;
     private double batteryVolts = 12.0;
     private boolean voltageValid = false;
     private long voltageReadNs = 0;
@@ -53,16 +50,11 @@ public final class ScrimageShooter {
     public ScrimageShooter(HardwareMap hardwareMap) {
         this.hardwareMap = hardwareMap;
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooterMotor");
-        shooterMotor2 = hardwareMap.get(DcMotorEx.class, "shooterMotor2");
         aimServo = hardwareMap.get(Servo.class, "aimServo");
         shooterMotor.setDirection(DcMotorSimple.Direction.FORWARD);
-        shooterMotor2.setDirection(DcMotorSimple.Direction.REVERSE);
         shooterMotor.setPower(0.0);
-        shooterMotor2.setPower(0.0);
         shooterMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        shooterMotor2.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         shooterMotor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        shooterMotor2.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         setAim(shotSettings.aimPosition());
     }
 
@@ -82,18 +74,16 @@ public final class ScrimageShooter {
         double newTarget = enabled && fault == null ? shotSettings.rpm() : 0.0;
         if (newTarget == 0.0 || Math.abs(newTarget - targetRpm) > SHOOTER_RPM_TOLERANCE) {
             readySinceNs = 0;
-            controller1.reset();
-            controller2.reset();
+            controller.reset();
         }
         targetRpm = newTarget;
-        rpm1 = shooterMotor.getVelocity() * 60.0 / SHOOTER_TICKS_PER_REV;
-        rpm2 = shooterMotor2.getVelocity() * 60.0 / SHOOTER_TICKS_PER_REV;
+        rpm = shooterMotor.getVelocity() * 60.0 / SHOOTER_TICKS_PER_REV;
         if (targetRpm > 0.0) {
-            if (!Double.isFinite(rpm1) || !Double.isFinite(rpm2)) {
+            if (!Double.isFinite(rpm)) {
                 fault = "Invalid encoder reading";
-            } else if (rpm1 < -100.0 || rpm2 < -100.0) {
+            } else if (rpm < -100.0) {
                 fault = "Encoder direction mismatch";
-            } else if (targetRpm >= 100.0 && (rpm1 < 20.0 || rpm2 < 20.0)) {
+            } else if (targetRpm >= 100.0 && rpm < 20.0) {
                 if (noFeedbackSinceNs == 0) noFeedbackSinceNs = now;
                 if (now - noFeedbackSinceNs >= SHOOTER_NO_FEEDBACK_NS) {
                     fault = "Missing encoder feedback or stalled motor";
@@ -106,14 +96,10 @@ public final class ScrimageShooter {
         }
         if (fault != null) targetRpm = 0.0;
         readVoltage(now);
-        power1 = controller1.calculate(targetRpm, rpm1, batteryVolts);
-        power2 = controller2.calculate(targetRpm, rpm2, batteryVolts);
-        shooterMotor.setPower(power1);
-        shooterMotor2.setPower(power2);
-        boolean atSpeed = targetRpm > 0.0 && fault == null && rpm1 > 0.0 && rpm2 > 0.0
-                && Math.abs(rpm1 - targetRpm) <= SHOOTER_RPM_TOLERANCE
-                && Math.abs(rpm2 - targetRpm) <= SHOOTER_RPM_TOLERANCE
-                && Math.abs(rpm1 - rpm2) <= SHOOTER_MATCH_TOLERANCE;
+        power = controller.calculate(targetRpm, rpm, batteryVolts);
+        shooterMotor.setPower(power);
+        boolean atSpeed = targetRpm > 0.0 && fault == null && rpm > 0.0
+                && Math.abs(rpm - targetRpm) <= SHOOTER_RPM_TOLERANCE;
         if (!atSpeed) readySinceNs = 0;
         else if (readySinceNs == 0) readySinceNs = now;
         ready = atSpeed && now - readySinceNs >= SHOOTER_SETTLE_NS;
@@ -149,11 +135,9 @@ public final class ScrimageShooter {
         targetRpm = 0.0;
         ready = false;
         readySinceNs = 0;
-        controller1.reset();
-        controller2.reset();
-        power1 = power2 = 0.0;
+        controller.reset();
+        power = 0.0;
         shooterMotor.setPower(0.0);
-        shooterMotor2.setPower(0.0);
     }
 
     /** Standing-shot check used by INIT validation: is this pose inside the calibrated fit? */
@@ -190,7 +174,7 @@ public final class ScrimageShooter {
         telemetry.addData("Shot settings", shotSettings.status());
         telemetry.addData("Shot distance / RPM / aim", "%.1f in / %.0f / %.3f",
                 shotSettings.distanceIn(), targetRpm, lastAimPosition);
-        telemetry.addData("Shooter RPM 1 / 2", "%.0f / %.0f%s", rpm1, rpm2, ready ? "  READY" : "");
+        telemetry.addData("Shooter RPM", "%.0f%s", rpm, ready ? "  READY" : "");
         if (fault != null) telemetry.addData("Shooter FAULT", fault);
     }
 
