@@ -97,8 +97,8 @@ public class BlueAuto extends OpMode {
     public void stop() {
         follower.stop();
         follower.drivetrain.stop();
-        claw.stop();
-        claw.close();
+        claw.stopMotors();
+        claw.lowerRamp();
         shooter.stop();
         turret.stop();
     }

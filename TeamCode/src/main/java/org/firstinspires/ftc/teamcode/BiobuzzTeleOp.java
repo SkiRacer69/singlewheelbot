@@ -10,8 +10,9 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 /**
  * Gamepad 1
  *   sticks: drive (robot-centric)
- *   hold right bumper: fire
- *   right trigger: intake   left trigger: stop intake   left bumper: close blocker + stop intake
+ *   hold right bumper: fire (ramp goes up, then the transfer feeds the shooter;
+ *                      let go and the ramp drops back down)
+ *   right trigger: intake (ramp down, transfer off)   left trigger or left bumper: stop intake
  *   Y: HIVE tipped, aim at the other CELL
  *   dpad right/left: turret trim +/-5 deg   dpad up/down: +/-10 deg (+ = right)
  *   back: clear turret trim
@@ -161,8 +162,8 @@ public class BiobuzzTeleOp extends OpMode {
     public void stop() {
         follower.stop();
         follower.drivetrain.stop();
-        claw.stop();
-        claw.close();
+        claw.stopMotors();
+        claw.lowerRamp();
         shooter.stop();
         turret.stop();
     }
@@ -213,24 +214,24 @@ public class BiobuzzTeleOp extends OpMode {
 
     private void handleClaw() {
         if (gamepad1.right_bumper) {
-            claw.feedForShot();
-            claw.release();
+            // raises the ramp, then runs the transfer
+            claw.shoot();
             firing = true;
             return;
         }
 
         if (firing) {
-            claw.close();
-            claw.stop();
+            // done shooting: stop feeding and put the ramp back down for intaking
+            claw.stopMotors();
+            claw.lowerRamp();
             firing = false;
         }
 
         if (gamepad1.right_trigger > 0.5 || gamepad2.right_trigger > 0.5) {
-            claw.close();
-            claw.run();
+            // ramp down, intake on, transfer stays off
+            claw.intake();
         } else if (gamepad1.left_trigger > 0.5 || gamepad1.left_bumper) {
-            claw.close();
-            claw.stop();
+            claw.stopMotors();
         }
     }
 

@@ -136,20 +136,18 @@ public class ShotTuner extends OpMode {
         shooter.update();
 
         if (gamepad1.right_bumper) {
-            claw.feedForShot();
-            claw.release();
+            claw.shoot();
             firing = true;
         } else {
             if (firing) {
-                claw.close();
-                claw.stop();
+                claw.stopMotors();
+                claw.lowerRamp();
                 firing = false;
             }
             if (gamepad1.right_trigger > 0.5) {
-                claw.close();
-                claw.run();
+                claw.intake();
             } else if (gamepad1.left_trigger > 0.5) {
-                claw.stop();
+                claw.stopMotors();
             }
         }
 
@@ -161,8 +159,8 @@ public class ShotTuner extends OpMode {
     public void stop() {
         follower.stop();
         follower.drivetrain.stop();
-        claw.stop();
-        claw.close();
+        claw.stopMotors();
+        claw.lowerRamp();
         shooter.stop();
         turret.stop();
     }
